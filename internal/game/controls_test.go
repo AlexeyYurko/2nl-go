@@ -50,6 +50,7 @@ func TestLoadKeyBindingsRejectsInvalidMaps(t *testing.T) {
 		{name: "unknown key", mutate: func(stored map[string]string) { stored["rotate"] = "NotAKey" }},
 		{name: "duplicate key", mutate: func(stored map[string]string) { stored["rotate"] = "ArrowLeft" }},
 		{name: "reserved key", mutate: func(stored map[string]string) { stored["rotate"] = "Enter" }},
+		{name: "fullscreen shortcut", mutate: func(stored map[string]string) { stored["rotate"] = "F11" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

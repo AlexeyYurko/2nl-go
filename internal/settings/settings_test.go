@@ -21,6 +21,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	opts := &Options{
 		SoundVolume: 35,
 		TileLabels:  true,
+		Fullscreen:  true,
 		KeyBindings: map[string]string{"move_left": "A", "rotate": "R"},
 		path:        path,
 	}
@@ -32,7 +33,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if loaded.SoundVolume != 35 || !loaded.TileLabels ||
+	if loaded.SoundVolume != 35 || !loaded.TileLabels || !loaded.Fullscreen ||
 		loaded.KeyBindings["move_left"] != "A" || loaded.KeyBindings["rotate"] != "R" {
 		t.Fatalf("got %+v, want saved volume, labels, and key bindings", loaded)
 	}

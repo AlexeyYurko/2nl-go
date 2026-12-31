@@ -89,7 +89,7 @@ func (b keyBindings) conflict(action controlAction, key ebiten.Key) (controlDefi
 func reservedBindingKey(key ebiten.Key) bool {
 	switch key {
 	case ebiten.KeyEnter, ebiten.KeyNumpadEnter, ebiten.KeyEscape,
-		ebiten.KeyN, ebiten.KeyV, ebiten.KeyMinus, ebiten.KeyEqual:
+		ebiten.KeyN, ebiten.KeyV, ebiten.KeyMinus, ebiten.KeyEqual, ebiten.KeyF11:
 		return true
 	default:
 		return false
