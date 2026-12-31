@@ -4,6 +4,7 @@ import (
 	"2nline/internal/assets"
 	"2nline/internal/leaderboard"
 	"2nline/internal/logic"
+	"2nline/internal/settings"
 	"2nline/internal/sfx"
 	"fmt"
 	"image/color"
@@ -46,7 +47,10 @@ const (
 type gameState int
 
 const (
-	stateIntro gameState = iota
+	stateSplash gameState = iota
+	stateMenu
+	stateOptions
+	stateControls
 	statePlaying
 	statePaused
 	stateNameEntry
@@ -113,6 +117,14 @@ type Game struct {
 	timeLeft   float64 // seconds to tick
 	tickLength float64 // seconds per shape
 
+	splashTime         float64
+	menuSelection      int
+	optionsSelection   int
+	optionsReturnState gameState
+	controlsSelection  int
+	rebinding          bool
+	controlsMessage    string
+
 	anims          map[int]*Anim
 	lastVis        map[int][2]float64
 	ghosts         []*Ghost
@@ -125,6 +137,8 @@ type Game struct {
 	timerPosY   float32
 
 	sfx             *sfx.SFX
+	options         *settings.Options
+	bindings        keyBindings
 	showTileSymbols bool
 
 	lb *leaderboard.Leaderboard
@@ -176,6 +190,14 @@ func New() (*Game, error) {
 		return nil, err
 	}
 	g.sfx = s
+	opts, err := settings.Load()
+	if err != nil {
+		log.Printf("settings: %v; using defaults", err)
+	}
+	g.options = opts
+	g.bindings = loadKeyBindings(opts.KeyBindings)
+	g.showTileSymbols = opts.TileLabels
+	g.sfx.SetVolumePercent(opts.SoundVolume)
 
 	if lb, err := leaderboard.LoadLeaderboard(); err != nil {
 		log.Printf("leaderboard: %v; starting with empty scores", err)
@@ -211,8 +233,8 @@ func New() (*Game, error) {
 	nl := logic.NewNLineDefault()
 	nl.Delegate = g
 	g.nl = nl
-	g.startNewGame()
-	g.state = stateIntro
+	g.state = stateSplash
+	g.optionsReturnState = stateMenu
 	return g, nil
 }
 
@@ -226,23 +248,26 @@ func (g *Game) Update() error {
 	g.handleVolumeInput()
 	g.handleDisplayInput()
 	switch g.state {
-	case stateIntro:
-		if inpututil.IsKeyJustPressed(ebiten.KeyEnter) || inpututil.IsKeyJustPressed(ebiten.KeySpace) {
-			g.state = statePlaying
-		}
+	case stateSplash:
+		g.updateSplash()
 		return nil
+	case stateMenu:
+		return g.updateMainMenu()
+	case stateOptions:
+		return g.updateOptions()
+	case stateControls:
+		return g.updateControls()
 	case statePaused:
-		if inpututil.IsKeyJustPressed(ebiten.KeyP) {
-			g.state = statePlaying
-		}
-		if inpututil.IsKeyJustPressed(ebiten.KeyN) {
-			g.startNewGame()
-		}
-		return nil
+		return g.updatePauseMenu()
 	case stateNameEntry:
 		g.handleNameEntry()
 		return nil
 	case stateGameOver:
+		if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+			g.state = stateMenu
+			g.menuSelection = 0
+			return nil
+		}
 		if inpututil.IsKeyJustPressed(ebiten.KeyN) ||
 			inpututil.IsKeyJustPressed(ebiten.KeyEnter) ||
 			inpututil.IsKeyJustPressed(ebiten.KeySpace) {
@@ -252,7 +277,8 @@ func (g *Game) Update() error {
 	}
 
 	// statePlaying
-	if inpututil.IsKeyJustPressed(ebiten.KeyP) {
+	if inpututil.IsKeyJustPressed(g.bindings.key(controlPause)) {
+		g.menuSelection = 0
 		g.state = statePaused
 		return nil
 	}
@@ -295,41 +321,60 @@ func (g *Game) handleNameEntry() {
 }
 
 func (g *Game) handleInput() {
-	if inpututil.IsKeyJustPressed(ebiten.KeyR) {
+	if inpututil.IsKeyJustPressed(g.bindings.key(controlRotate)) {
 		g.nl.RotateShape()
 	}
-	if keyRepeat(ebiten.KeyLeft) {
+	if keyRepeat(g.bindings.key(controlMoveLeft)) {
 		g.nl.MoveShapeLeft()
 	}
-	if keyRepeat(ebiten.KeyRight) {
+	if keyRepeat(g.bindings.key(controlMoveRight)) {
 		g.nl.MoveShapeRight()
 	}
-	if keyRepeat(ebiten.KeyDown) {
+	if keyRepeat(g.bindings.key(controlMoveDown)) {
 		g.nl.MoveShapeDown()
 	}
-	if keyRepeat(ebiten.KeyUp) {
+	if keyRepeat(g.bindings.key(controlMoveUp)) {
 		g.nl.MoveShapeUp()
 	}
-	if inpututil.IsKeyJustPressed(ebiten.KeySpace) {
+	if inpututil.IsKeyJustPressed(g.bindings.key(controlSettle)) {
 		g.nl.DropShape()
 	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyC) {
+	if inpututil.IsKeyJustPressed(g.bindings.key(controlShiftColors)) {
 		g.nl.ColorShift()
 	}
 }
 
 func (g *Game) handleVolumeInput() {
 	if inpututil.IsKeyJustPressed(ebiten.KeyMinus) {
-		g.sfx.AdjustVolume(-0.1)
+		g.adjustVolume(-0.1)
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyEqual) {
-		g.sfx.AdjustVolume(0.1)
+		g.adjustVolume(0.1)
 	}
+}
+
+func (g *Game) adjustVolume(delta float64) {
+	g.sfx.AdjustVolume(delta)
+	g.options.SoundVolume = g.sfx.VolumePercent()
+	g.saveOptions()
 }
 
 func (g *Game) handleDisplayInput() {
 	if g.state != stateNameEntry && inpututil.IsKeyJustPressed(ebiten.KeyV) {
-		g.showTileSymbols = !g.showTileSymbols
+		g.toggleTileLabels()
+	}
+}
+
+func (g *Game) toggleTileLabels() {
+	g.showTileSymbols = !g.showTileSymbols
+	g.options.TileLabels = g.showTileSymbols
+	g.saveOptions()
+}
+
+func (g *Game) saveOptions() {
+	g.options.KeyBindings = g.bindings.serialize()
+	if err := g.options.Save(); err != nil {
+		log.Printf("save settings: %v", err)
 	}
 }
 
@@ -386,6 +431,10 @@ func (g *Game) tickLogic() {
 }
 
 func (g *Game) Draw(screen *ebiten.Image) {
+	if g.state == stateSplash {
+		g.drawSplash(screen)
+		return
+	}
 	g.drawField(screen)
 	g.drawSettled(screen)
 	g.drawFallingShape(screen)
@@ -394,10 +443,14 @@ func (g *Game) Draw(screen *ebiten.Image) {
 	g.drawScorePopups(screen)
 	g.drawHUD(screen)
 	switch g.state {
-	case stateIntro:
-		g.drawIntro(screen)
+	case stateMenu:
+		g.drawMainMenu(screen)
+	case stateOptions:
+		g.drawOptions(screen)
+	case stateControls:
+		g.drawControls(screen)
 	case statePaused:
-		g.drawPause(screen)
+		g.drawPauseMenu(screen)
 	case stateNameEntry, stateGameOver:
 		g.drawGameOver(screen)
 	default:
@@ -612,37 +665,6 @@ func (g *Game) drawGameOver(screen *ebiten.Image) {
 		}
 	}
 	g.drawCenteredText(screen, goHintY, "Press N or Enter for a new game", grey)
-}
-
-func (g *Game) drawIntro(screen *ebiten.Image) {
-	op := g.tileOp
-	op.GeoM.Reset()
-	screen.DrawImage(g.panelGO, op)
-
-	g.drawCenteredText(screen, 190, "2NLINE", color.NRGBA{255, 220, 100, 255})
-	g.drawCenteredText(screen, 240, "Place shapes on the board", color.White)
-	g.drawCenteredText(screen, 264, "Match 3+ colors in any direction", color.White)
-	g.drawCenteredText(screen, 288, "Keep the center zone open", color.White)
-	g.drawCenteredText(screen, 330, "Arrows move | R rotates | C shifts colors", color.NRGBA{200, 200, 200, 255})
-	g.drawCenteredText(screen, 350, "Space settles | P pauses", color.NRGBA{200, 200, 200, 255})
-	g.drawCenteredText(screen, 410, "Press Enter or Space", color.White)
-}
-
-func (g *Game) drawPause(screen *ebiten.Image) {
-	op := g.tileOp
-	op.GeoM.Reset()
-	screen.DrawImage(g.panelGO, op)
-
-	g.drawCenteredText(screen, 220, "PAUSED", color.NRGBA{255, 220, 100, 255})
-	g.drawCenteredText(screen, 270, "Arrows move | R rotates", color.White)
-	g.drawCenteredText(screen, 292, "C shifts colors | Space settles", color.White)
-	labelState := "Off"
-	if g.showTileSymbols {
-		labelState = "On"
-	}
-	g.drawCenteredText(screen, 326, fmt.Sprintf("Sound: %d%% (-/+)", g.sfx.VolumePercent()), color.White)
-	g.drawCenteredText(screen, 348, fmt.Sprintf("Tile labels: %s (V)", labelState), color.White)
-	g.drawCenteredText(screen, 390, "P to resume | N for a new game", color.NRGBA{200, 200, 200, 255})
 }
 
 func keyRepeat(key ebiten.Key) bool {

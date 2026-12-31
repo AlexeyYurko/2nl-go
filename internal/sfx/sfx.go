@@ -80,6 +80,13 @@ func (s *SFX) AdjustVolume(delta float64) {
 	s.volume = min(1, max(0, s.volume+delta))
 }
 
+func (s *SFX) SetVolumePercent(percent int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	percent = min(100, max(0, percent))
+	s.volume = float64(percent) / 100
+}
+
 func (s *SFX) VolumePercent() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
