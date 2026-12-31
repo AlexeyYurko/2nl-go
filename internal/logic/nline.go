@@ -14,13 +14,16 @@ type NLineDelegate interface {
 type NLine struct {
 	cfg          Config
 	BlockArray   [][]*TileType
-	NextShape    *Shape
+	NextShapes   []*Shape
 	FallingShape *Shape
 	Delegate     NLineDelegate
 
-	Score int
-	Round int
+	Score         int
+	Round         int
+	Streak        int
+	LastScoreGain int
 
+	numColors     int
 	numShapeTypes int
 	nextID        int
 	over          bool
@@ -33,23 +36,24 @@ func NewNLine(cfg Config) *NLine {
 	for i := range a {
 		a[i] = make([]*TileType, cfg.NumRows)
 	}
-	return &NLine{
-		cfg:           cfg,
-		BlockArray:    a,
-		Round:         1,
-		numShapeTypes: 4,
+	n := &NLine{
+		cfg:        cfg,
+		BlockArray: a,
+		Round:      1,
 	}
+	n.applyLevelSpec()
+	return n
 }
 
 func (n *NLine) BeginGame() {
 	n.clearAll()
 	n.Score = 0
 	n.Round = 1
+	n.Streak = 0
+	n.LastScoreGain = 0
 	n.over = false
-	n.roundShapeCap()
-	if n.NextShape == nil {
-		n.NextShape = n.randomShape(n.cfg.PreviewColumn, n.cfg.PreviewRow)
-	}
+	n.applyLevelSpec()
+	n.fillNextShapes()
 	if n.Delegate != nil {
 		n.Delegate.GameDidBegin(n)
 	}
@@ -68,17 +72,25 @@ func (n *NLine) NewShape() (falling, next *Shape) {
 	if n.over {
 		return nil, nil
 	}
-	n.FallingShape = n.NextShape
-	n.NextShape = n.randomShape(n.cfg.PreviewColumn, n.cfg.PreviewRow)
+	n.fillNextShapes()
+	n.FallingShape = n.NextShapes[0]
 	n.FallingShape.MoveTo(n.cfg.StartingColumn, n.cfg.StartingRow)
 
 	if !n.detectPossibleSpawnPoint() {
-		n.NextShape = n.FallingShape
-		n.NextShape.MoveTo(n.cfg.PreviewColumn, n.cfg.PreviewRow)
+		n.FallingShape.MoveTo(n.cfg.PreviewColumn, n.cfg.PreviewRow)
+		n.NextShapes = []*Shape{n.FallingShape, n.NextShapes[1]}
+		n.FallingShape = nil
 		n.endGame()
 		return nil, nil
 	}
-	return n.FallingShape, n.NextShape
+	n.NextShapes = []*Shape{n.NextShapes[1], n.randomShape(n.cfg.PreviewColumn, n.cfg.PreviewRow)}
+	return n.FallingShape, n.NextShapes[0]
+}
+
+func (n *NLine) fillNextShapes() {
+	for len(n.NextShapes) < 2 {
+		n.NextShapes = append(n.NextShapes, n.randomShape(n.cfg.PreviewColumn, n.cfg.PreviewRow))
+	}
 }
 
 var shapeDefs = []map[Orientation][]pt{
@@ -200,13 +212,9 @@ func (n *NLine) LetShapeFall() {
 	} else {
 		n.settleShape()
 		lines := n.removeMatches()
-		if len(lines) > 0 {
-			for range lines {
-				n.scoreForRemove()
-			}
-			if n.Delegate != nil {
-				n.Delegate.LinesMatched(n, lines)
-			}
+		n.scoreForLines(lines)
+		if len(lines) > 0 && n.Delegate != nil {
+			n.Delegate.LinesMatched(n, lines)
 		}
 	}
 }
@@ -283,31 +291,44 @@ func (n *NLine) clearAll() {
 		}
 	}
 	n.FallingShape = nil
-	n.NextShape = nil
+	n.NextShapes = nil
 }
 
 // scoring / level
-func (n *NLine) scoreForRemove() {
-	points := n.cfg.PointsPerLine * n.Round
-	n.Score += points
-	if n.Score >= n.Round*n.cfg.LevelThreshold {
+func (n *NLine) scoreForLines(lines []*Line) {
+	n.LastScoreGain = 0
+	if len(lines) == 0 {
+		n.Streak = 0
+		return
+	}
+
+	n.Streak++
+	base := 0
+	for _, line := range lines {
+		base += n.cfg.PointsPerLine * n.Round * (line.Length() - 2)
+	}
+	n.LastScoreGain = int(float64(base) * StreakMultiplier(n.Streak))
+	n.Score += n.LastScoreGain
+	for n.cfg.LevelThreshold > 0 && n.Score >= n.Round*n.cfg.LevelThreshold {
 		n.Round++
-		n.roundShapeCap()
+		n.applyLevelSpec()
 		if n.Delegate != nil {
 			n.Delegate.GameDidLevelUp(n)
 		}
 	}
 }
 
-func (n *NLine) roundShapeCap() {
-	switch {
-	case n.Round <= 2:
-		n.numShapeTypes = 4
-	case n.Round <= 4:
-		n.numShapeTypes = 7
-	default:
-		n.numShapeTypes = 11
+func StreakMultiplier(streak int) float64 {
+	if streak <= 1 {
+		return 1
 	}
+	return min(3, 1+0.5*float64(streak-1))
+}
+
+func (n *NLine) applyLevelSpec() {
+	spec := LevelSpecForRound(n.Round)
+	n.numColors = spec.NumColors
+	n.numShapeTypes = spec.NumShapeTypes
 }
 
 // matching

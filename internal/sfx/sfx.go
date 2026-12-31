@@ -21,6 +21,7 @@ type SFX struct {
 	active   []*audio.Player
 	mu       sync.Mutex
 	sampleHz int
+	volume   float64
 }
 
 func LoadSFX() (*SFX, error) {
@@ -29,7 +30,7 @@ func LoadSFX() (*SFX, error) {
 		return nil, err
 	}
 
-	s := &SFX{data: map[string][]byte{}}
+	s := &SFX{data: map[string][]byte{}, volume: 1}
 	for i, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".mp3") {
 			continue
@@ -68,9 +69,28 @@ func (s *SFX) Play(name string, vol float64) {
 	if vol <= 0 {
 		vol = 1.0
 	}
-	p.SetVolume(vol)
+	p.SetVolume(vol * s.volume)
 	p.Play()
 	s.active = append(s.active, p)
+}
+
+func (s *SFX) AdjustVolume(delta float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.volume = min(1, max(0, s.volume+delta))
+}
+
+func (s *SFX) SetVolumePercent(percent int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	percent = min(100, max(0, percent))
+	s.volume = float64(percent) / 100
+}
+
+func (s *SFX) VolumePercent() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return int(s.volume*100 + 0.5)
 }
 
 func (s *SFX) Update() {

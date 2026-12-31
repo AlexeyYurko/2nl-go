@@ -44,7 +44,7 @@ func (s *Shape) initializeBlocks(n *NLine, rng *rand.Rand) {
 	arr := s.pos[s.Orientation]
 	s.Blocks = make([]TileType, len(arr))
 	for i, d := range arr {
-		s.Blocks[i] = n.newTile(s.Column+d.dx, s.Row+d.dy, randomForTile(rng))
+		s.Blocks[i] = n.newTile(s.Column+d.dx, s.Row+d.dy, randomForTile(rng, n.numColors))
 	}
 }
 
@@ -82,7 +82,7 @@ func (s *Shape) MoveTo(c, r int) {
 	s.rotateBlocks(s.Orientation)
 }
 
-func randomForTile(rng *rand.Rand) int { return rng.Intn(6) + 1 }
+func randomForTile(rng *rand.Rand, numColors int) int { return rng.Intn(numColors) + 1 }
 
 var (
 	oneBlock = map[Orientation][]pt{

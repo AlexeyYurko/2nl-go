@@ -5,6 +5,13 @@ import (
 	"time"
 )
 
+const (
+	minSecondsPerShape = 6.0
+	lateRoundSpeedStep = 0.25
+)
+
+var earlyRoundSeconds = [...]float64{20, 18, 16, 14, 13, 12, 11, 10, 9, 8}
+
 type Config struct {
 	NumColumns, NumRows           int
 	StartingColumn, StartingRow   int
@@ -12,6 +19,40 @@ type Config struct {
 	SpawnStart, SpawnEnd          int
 	PointsPerLine, LevelThreshold int
 	RNG                           *rand.Rand
+}
+
+type LevelSpec struct {
+	SecondsPerShape float64
+	NumColors       int
+	NumShapeTypes   int
+}
+
+func LevelSpecForRound(round int) LevelSpec {
+	if round < 1 {
+		round = 1
+	}
+	spec := LevelSpec{NumColors: 4, NumShapeTypes: 4}
+	if round >= 5 {
+		spec.NumColors = 5
+	}
+	if round >= 9 {
+		spec.NumColors = 6
+	}
+	if round >= 3 {
+		spec.NumShapeTypes = 7
+	}
+	if round >= 6 {
+		spec.NumShapeTypes = 11
+	}
+	if round <= len(earlyRoundSeconds) {
+		spec.SecondsPerShape = earlyRoundSeconds[round-1]
+	} else {
+		spec.SecondsPerShape = max(
+			minSecondsPerShape,
+			earlyRoundSeconds[len(earlyRoundSeconds)-1]-lateRoundSpeedStep*float64(round-len(earlyRoundSeconds)),
+		)
+	}
+	return spec
 }
 
 func DefaultConfig() Config {

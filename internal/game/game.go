@@ -4,6 +4,7 @@ import (
 	"2nline/internal/assets"
 	"2nline/internal/leaderboard"
 	"2nline/internal/logic"
+	"2nline/internal/settings"
 	"2nline/internal/sfx"
 	"fmt"
 	"image/color"
@@ -37,12 +38,20 @@ const (
 	goBestY     = 284
 	goListY     = 304
 	goHintY     = 430
+
+	clearPauseDuration = 0.40
+	levelPauseDuration = 0.70
+	popupDuration      = 0.90
 )
 
 type gameState int
 
 const (
-	statePlaying gameState = iota
+	stateSplash gameState = iota
+	stateMenu
+	stateOptions
+	stateControls
+	statePlaying
 	statePaused
 	stateNameEntry
 	stateGameOver
@@ -85,6 +94,13 @@ type Ghost struct {
 	name string
 	anim *Anim
 }
+
+type scorePopup struct {
+	text string
+	x, y float64
+	age  float64
+}
+
 type Game struct {
 	nl *logic.NLine
 
@@ -101,9 +117,18 @@ type Game struct {
 	timeLeft   float64 // seconds to tick
 	tickLength float64 // seconds per shape
 
+	splashTime         float64
+	menuSelection      int
+	optionsSelection   int
+	optionsReturnState gameState
+	controlsSelection  int
+	rebinding          bool
+	controlsMessage    string
+
 	anims          map[int]*Anim
 	lastVis        map[int][2]float64
 	ghosts         []*Ghost
+	scorePopups    []*scorePopup
 	settleTimer    float64
 	nextShapeTimer float64
 
@@ -111,7 +136,10 @@ type Game struct {
 	timerPosX   float32
 	timerPosY   float32
 
-	sfx *sfx.SFX
+	sfx             *sfx.SFX
+	options         *settings.Options
+	bindings        keyBindings
+	showTileSymbols bool
 
 	lb *leaderboard.Leaderboard
 
@@ -119,12 +147,15 @@ type Game struct {
 	textOp     *text.DrawOptions
 	textWidths map[string]float64
 
-	hudScoreVal int
-	hudScoreStr string
-	hudLevelVal int
-	hudLevelStr string
-	hudLB       []string
-	lbDirty     bool
+	hudScoreVal    int
+	hudScoreStr    string
+	hudLevelVal    int
+	hudLevelStr    string
+	hudProgressStr string
+	hudStreakVal   int
+	hudComboStr    string
+	hudLB          []string
+	lbDirty        bool
 
 	lastScore  int
 	lastRank   int
@@ -135,24 +166,6 @@ type Game struct {
 	panelScore *ebiten.Image
 	panelLB    *ebiten.Image
 	panelGO    *ebiten.Image
-}
-
-// tickForRound returns the shape-settle time budget for a level. Mirrors the
-// original incremental rule: -1 s per level down to 2 s, then -0.15 s per
-// level with a 0.3 s floor.
-func tickForRound(round int) float64 {
-	t := 15.0
-	for r := 2; r <= round && t > 0.3; r++ {
-		if t >= 2 {
-			t--
-			continue
-		}
-		t -= 0.15
-		if t < 0.3 {
-			t = 0.3
-		}
-	}
-	return t
 }
 
 func New() (*Game, error) {
@@ -177,6 +190,14 @@ func New() (*Game, error) {
 		return nil, err
 	}
 	g.sfx = s
+	opts, err := settings.Load()
+	if err != nil {
+		log.Printf("settings: %v; using defaults", err)
+	}
+	g.options = opts
+	g.bindings = loadKeyBindings(opts.KeyBindings)
+	g.showTileSymbols = opts.TileLabels
+	g.sfx.SetVolumePercent(opts.SoundVolume)
 
 	if lb, err := leaderboard.LoadLeaderboard(); err != nil {
 		log.Printf("leaderboard: %v; starting with empty scores", err)
@@ -190,8 +211,9 @@ func New() (*Game, error) {
 	g.lbDirty = true
 	g.hudScoreVal = -1
 	g.hudLevelVal = -1
+	g.hudStreakVal = -1
 
-	g.panelScore = ebiten.NewImage(170, 40)
+	g.panelScore = ebiten.NewImage(170, 78)
 	g.panelScore.Fill(color.NRGBA{0x00, 0x00, 0x00, 0x80})
 	g.panelLB = ebiten.NewImage(85, 22+5*hudLineH) // 8+85 < field left edge (x=100)
 	g.panelLB.Fill(color.NRGBA{0x00, 0x00, 0x00, 0x80})
@@ -211,7 +233,8 @@ func New() (*Game, error) {
 	nl := logic.NewNLineDefault()
 	nl.Delegate = g
 	g.nl = nl
-	g.startNewGame()
+	g.state = stateSplash
+	g.optionsReturnState = stateMenu
 	return g, nil
 }
 
@@ -222,19 +245,29 @@ func (g *Game) WindowW() int { return g.windowW }
 func (g *Game) WindowH() int { return g.windowH }
 
 func (g *Game) Update() error {
+	g.handleVolumeInput()
+	g.handleDisplayInput()
 	switch g.state {
-	case statePaused:
-		if inpututil.IsKeyJustPressed(ebiten.KeyP) {
-			g.state = statePlaying
-		}
-		if inpututil.IsKeyJustPressed(ebiten.KeyN) {
-			g.startNewGame()
-		}
+	case stateSplash:
+		g.updateSplash()
 		return nil
+	case stateMenu:
+		return g.updateMainMenu()
+	case stateOptions:
+		return g.updateOptions()
+	case stateControls:
+		return g.updateControls()
+	case statePaused:
+		return g.updatePauseMenu()
 	case stateNameEntry:
 		g.handleNameEntry()
 		return nil
 	case stateGameOver:
+		if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+			g.state = stateMenu
+			g.menuSelection = 0
+			return nil
+		}
 		if inpututil.IsKeyJustPressed(ebiten.KeyN) ||
 			inpututil.IsKeyJustPressed(ebiten.KeyEnter) ||
 			inpututil.IsKeyJustPressed(ebiten.KeySpace) {
@@ -244,7 +277,8 @@ func (g *Game) Update() error {
 	}
 
 	// statePlaying
-	if inpututil.IsKeyJustPressed(ebiten.KeyP) {
+	if inpututil.IsKeyJustPressed(g.bindings.key(controlPause)) {
+		g.menuSelection = 0
 		g.state = statePaused
 		return nil
 	}
@@ -287,26 +321,60 @@ func (g *Game) handleNameEntry() {
 }
 
 func (g *Game) handleInput() {
-	if inpututil.IsKeyJustPressed(ebiten.KeyR) {
+	if inpututil.IsKeyJustPressed(g.bindings.key(controlRotate)) {
 		g.nl.RotateShape()
 	}
-	if keyRepeat(ebiten.KeyLeft) {
+	if keyRepeat(g.bindings.key(controlMoveLeft)) {
 		g.nl.MoveShapeLeft()
 	}
-	if keyRepeat(ebiten.KeyRight) {
+	if keyRepeat(g.bindings.key(controlMoveRight)) {
 		g.nl.MoveShapeRight()
 	}
-	if keyRepeat(ebiten.KeyDown) {
+	if keyRepeat(g.bindings.key(controlMoveDown)) {
 		g.nl.MoveShapeDown()
 	}
-	if keyRepeat(ebiten.KeyUp) {
+	if keyRepeat(g.bindings.key(controlMoveUp)) {
 		g.nl.MoveShapeUp()
 	}
-	if inpututil.IsKeyJustPressed(ebiten.KeySpace) {
+	if inpututil.IsKeyJustPressed(g.bindings.key(controlSettle)) {
 		g.nl.DropShape()
 	}
-	if inpututil.IsKeyJustPressed(ebiten.KeyC) {
+	if inpututil.IsKeyJustPressed(g.bindings.key(controlShiftColors)) {
 		g.nl.ColorShift()
+	}
+}
+
+func (g *Game) handleVolumeInput() {
+	if inpututil.IsKeyJustPressed(ebiten.KeyMinus) {
+		g.adjustVolume(-0.1)
+	}
+	if inpututil.IsKeyJustPressed(ebiten.KeyEqual) {
+		g.adjustVolume(0.1)
+	}
+}
+
+func (g *Game) adjustVolume(delta float64) {
+	g.sfx.AdjustVolume(delta)
+	g.options.SoundVolume = g.sfx.VolumePercent()
+	g.saveOptions()
+}
+
+func (g *Game) handleDisplayInput() {
+	if g.state != stateNameEntry && inpututil.IsKeyJustPressed(ebiten.KeyV) {
+		g.toggleTileLabels()
+	}
+}
+
+func (g *Game) toggleTileLabels() {
+	g.showTileSymbols = !g.showTileSymbols
+	g.options.TileLabels = g.showTileSymbols
+	g.saveOptions()
+}
+
+func (g *Game) saveOptions() {
+	g.options.KeyBindings = g.bindings.serialize()
+	if err := g.options.Save(); err != nil {
+		log.Printf("save settings: %v", err)
 	}
 }
 
@@ -322,6 +390,15 @@ func (g *Game) updateAnims(dt float64) {
 		if g.ghosts[i].anim.dead {
 			g.ghosts[i] = g.ghosts[len(g.ghosts)-1]
 			g.ghosts = g.ghosts[:len(g.ghosts)-1]
+		} else {
+			i++
+		}
+	}
+	for i := 0; i < len(g.scorePopups); {
+		g.scorePopups[i].age += dt
+		if g.scorePopups[i].age >= popupDuration {
+			g.scorePopups[i] = g.scorePopups[len(g.scorePopups)-1]
+			g.scorePopups = g.scorePopups[:len(g.scorePopups)-1]
 		} else {
 			i++
 		}
@@ -354,14 +431,30 @@ func (g *Game) tickLogic() {
 }
 
 func (g *Game) Draw(screen *ebiten.Image) {
+	if g.state == stateSplash {
+		g.drawSplash(screen)
+		return
+	}
 	g.drawField(screen)
 	g.drawSettled(screen)
 	g.drawFallingShape(screen)
 	g.drawGhosts(screen)
-	g.drawNextShape(screen)
+	g.drawNextShapes(screen)
+	g.drawScorePopups(screen)
 	g.drawHUD(screen)
-	if g.state == stateNameEntry || g.state == stateGameOver {
+	switch g.state {
+	case stateMenu:
+		g.drawMainMenu(screen)
+	case stateOptions:
+		g.drawOptions(screen)
+	case stateControls:
+		g.drawControls(screen)
+	case statePaused:
+		g.drawPauseMenu(screen)
+	case stateNameEntry, stateGameOver:
 		g.drawGameOver(screen)
+	default:
+		// The playing state has no overlay.
 	}
 }
 
@@ -377,6 +470,25 @@ func (g *Game) drawField(screen *ebiten.Image) {
 			g.drawTile(screen, c, r, name)
 		}
 	}
+	if g.spawnZoneCrowded() {
+		x0, y0 := g.pointForColumn(g.cfg.SpawnStart, g.cfg.SpawnStart)
+		x1, y1 := g.pointForColumn(g.cfg.SpawnEnd, g.cfg.SpawnEnd)
+		vector.StrokeRect(screen, float32(x0-3), float32(y0-3), float32(x1-x0+36), float32(y1-y0+36), 3,
+			color.NRGBA{255, 190, 60, 220}, true)
+	}
+}
+
+func (g *Game) spawnZoneCrowded() bool {
+	occupied := 0
+	for c := g.cfg.SpawnStart; c <= g.cfg.SpawnEnd; c++ {
+		for r := g.cfg.SpawnStart; r <= g.cfg.SpawnEnd; r++ {
+			if g.nl.BlockArray[c][r] != nil {
+				occupied++
+			}
+		}
+	}
+	total := (g.cfg.SpawnEnd - g.cfg.SpawnStart + 1) * (g.cfg.SpawnEnd - g.cfg.SpawnStart + 1)
+	return occupied*4 >= total*3
 }
 
 func (g *Game) drawSettled(screen *ebiten.Image) {
@@ -384,7 +496,8 @@ func (g *Game) drawSettled(screen *ebiten.Image) {
 	for r := 0; r < g.cfg.NumRows; r++ {
 		for c := 0; c < g.cfg.NumColumns; c++ {
 			if bt := g.nl.BlockArray[c][r]; bt != nil {
-				g.drawTile(screen, c, r, assets.ImageName(bt.Tile))
+				px, py := g.pointForColumn(c, r)
+				g.drawGameTileAt(screen, px, py, bt.Tile, 1)
 			}
 		}
 	}
@@ -397,11 +510,11 @@ func (g *Game) drawFallingShape(screen *ebiten.Image) {
 			b := &s.Blocks[i]
 			if a, ok := g.anims[b.ID]; ok {
 				x, y, sc := a.pos()
-				g.drawTileAt(screen, x, y, assets.ImageName(b.Tile), sc)
+				g.drawGameTileAt(screen, x, y, b.Tile, sc)
 				g.lastVis[b.ID] = [2]float64{x, y}
 			} else {
 				px, py := g.pointForColumn(b.Column, b.Row)
-				g.drawTileAt(screen, px, py, assets.ImageName(b.Tile), 1.0)
+				g.drawGameTileAt(screen, px, py, b.Tile, 1)
 				g.lastVis[b.ID] = [2]float64{px, py}
 			}
 		}
@@ -416,14 +529,28 @@ func (g *Game) drawGhosts(screen *ebiten.Image) {
 	}
 }
 
-func (g *Game) drawNextShape(screen *ebiten.Image) {
-	// preview next shape
-	if ns := g.nl.NextShape; ns != nil {
-		for i := range ns.Blocks {
-			b := &ns.Blocks[i]
-			px, py := g.pointForColumn(b.Column, b.Row)
-			g.drawTileAt(screen, px, py, assets.ImageName(b.Tile), 1.0)
+func (g *Game) drawNextShapes(screen *ebiten.Image) {
+	centers := [][2]float64{{160, 520}, {320, 520}}
+	labels := []string{"NEXT", "LATER"}
+	for i, shape := range g.nl.NextShapes {
+		if i >= len(centers) || shape == nil {
+			break
 		}
+		g.drawText(screen, centers[i][0]-14, 485, labels[i], color.NRGBA{200, 200, 200, 255})
+		for j := range shape.Blocks {
+			b := &shape.Blocks[j]
+			px := centers[i][0] + float64(b.Column-shape.Column)*float64(g.tileSize+1)
+			py := centers[i][1] + float64(b.Row-shape.Row)*float64(g.tileSize+1)
+			g.drawGameTileAt(screen, px, py, b.Tile, 1)
+		}
+	}
+}
+
+func (g *Game) drawScorePopups(screen *ebiten.Image) {
+	for _, popup := range g.scorePopups {
+		progress := popup.age / popupDuration
+		alpha := uint8(255 * (1 - progress))
+		g.drawText(screen, popup.x, int(popup.y-24*progress), popup.text, color.NRGBA{255, 240, 150, alpha})
 	}
 }
 
@@ -435,16 +562,27 @@ func (g *Game) drawHUD(screen *ebiten.Image) {
 	op.GeoM.Translate(8, 8)
 	screen.DrawImage(g.panelScore, op)
 
-	if g.nl.Score != g.hudScoreVal {
+	if g.nl.Score != g.hudScoreVal || g.nl.Round != g.hudLevelVal {
 		g.hudScoreVal = g.nl.Score
-		g.hudScoreStr = fmt.Sprintf("Score: %d", g.hudScoreVal)
-	}
-	if g.nl.Round != g.hudLevelVal {
 		g.hudLevelVal = g.nl.Round
+		g.hudScoreStr = fmt.Sprintf("Score: %d", g.hudScoreVal)
 		g.hudLevelStr = fmt.Sprintf("Level: %d", g.hudLevelVal)
+		current, needed := levelProgress(g.nl.Score, g.nl.Round, g.cfg.LevelThreshold)
+		g.hudProgressStr = fmt.Sprintf("Next: %d/%d", current, needed)
+	}
+	if g.nl.Streak != g.hudStreakVal {
+		g.hudStreakVal = g.nl.Streak
+		g.hudComboStr = fmt.Sprintf("Combo: x%.1f", logic.StreakMultiplier(g.nl.Streak))
 	}
 	g.drawText(screen, 16, 28, g.hudScoreStr, color.White)
 	g.drawText(screen, 16, 44, g.hudLevelStr, color.White)
+	g.drawText(screen, 16, 60, g.hudProgressStr, color.White)
+	if g.nl.Streak >= 2 {
+		g.drawText(screen, 16, 76, g.hudComboStr, color.NRGBA{255, 220, 100, 255})
+	}
+	if g.spawnZoneCrowded() {
+		g.drawCenteredText(screen, 150, "CENTER ZONE IS CROWDED", color.NRGBA{255, 190, 60, 255})
+	}
 
 	if g.lb != nil && len(g.lb.Scores) > 0 {
 		if g.lbDirty {
@@ -458,14 +596,22 @@ func (g *Game) drawHUD(screen *ebiten.Image) {
 
 		op := g.tileOp
 		op.GeoM.Reset()
-		op.GeoM.Translate(8, 52)
+		op.GeoM.Translate(8, 90)
 		screen.DrawImage(g.panelLB, op)
 
-		g.drawText(screen, 16, 68, "Best:", color.White)
+		g.drawText(screen, 16, 106, "Best:", color.White)
 		for i := 0; i < len(g.hudLB); i++ {
-			g.drawText(screen, 16, 68+hudLineH*(i+1), g.hudLB[i], color.White)
+			g.drawText(screen, 16, 106+hudLineH*(i+1), g.hudLB[i], color.White)
 		}
 	}
+}
+
+func levelProgress(score, round, threshold int) (current, needed int) {
+	if threshold <= 0 {
+		return 0, 0
+	}
+	current = max(0, score-(round-1)*threshold)
+	return min(current, threshold), threshold
 }
 
 var hudFace = text.NewGoXFace(basicfont.Face7x13)
@@ -548,6 +694,20 @@ func (g *Game) drawTileAt(dst *ebiten.Image, px, py float64, name string, scale 
 	dst.DrawImage(img, op)
 }
 
+var tileSymbols = [...]string{"", "B", "G", "P", "R", "W", "Y"}
+
+func (g *Game) drawGameTileAt(dst *ebiten.Image, px, py float64, tile int, scale float64) {
+	g.drawTileAt(dst, px, py, assets.ImageName(tile), scale)
+	if !g.showTileSymbols || tile <= 0 || tile >= len(tileSymbols) {
+		return
+	}
+	clr := color.NRGBA{255, 255, 255, 230}
+	if tile == 5 || tile == 6 {
+		clr = color.NRGBA{30, 30, 30, 230}
+	}
+	g.drawText(dst, px+11, int(py+20), tileSymbols[tile], clr)
+}
+
 func (g *Game) pointForColumn(column, row int) (x, y float64) {
 	newRow := row - 1
 	newColumn := float64(column) + 0.5
@@ -559,9 +719,12 @@ func (g *Game) pointForColumn(column, row int) (x, y float64) {
 // startNewGame resets speed/timers and begins a fresh game; nl.BeginGame
 // fires GameDidBegin → NextShape, which arms timeLeft.
 func (g *Game) startNewGame() {
-	g.tickLength = tickForRound(1)
+	g.tickLength = logic.LevelSpecForRound(1).SecondsPerShape
 	g.settleTimer = 0
 	g.nextShapeTimer = 0
+	g.anims = map[int]*Anim{}
+	g.ghosts = nil
+	g.scorePopups = nil
 	g.state = statePlaying
 	g.nl.BeginGame()
 }
@@ -612,11 +775,12 @@ func (g *Game) GameDidEnd(n *logic.NLine) {
 func (g *Game) ColorShiftMake(_ *logic.NLine) {}
 
 func (g *Game) GameDidLevelUp(n *logic.NLine) {
-	g.tickLength = tickForRound(n.Round)
+	g.tickLength = logic.LevelSpecForRound(n.Round).SecondsPerShape
+	g.nextShapeTimer = max(g.nextShapeTimer, levelPauseDuration)
 	g.sfx.Play("levelup.mp3", 1.0)
 }
 
-func (g *Game) LinesMatched(_ *logic.NLine, lines []*logic.Line) {
+func (g *Game) LinesMatched(n *logic.NLine, lines []*logic.Line) {
 	g.sfx.Play("bomb.mp3", 1.0)
 	for _, ln := range lines {
 		for _, t := range ln.Tiles {
@@ -634,30 +798,70 @@ func (g *Game) LinesMatched(_ *logic.NLine, lines []*logic.Line) {
 			g.ghosts = append(g.ghosts, gh)
 		}
 	}
-	g.nextShapeTimer = 0.40
+	g.addMatchPopups(n, lines)
+	g.nextShapeTimer = max(g.nextShapeTimer, clearPauseDuration)
+}
+
+func (g *Game) addMatchPopups(n *logic.NLine, lines []*logic.Line) {
+	if len(lines) == 0 {
+		return
+	}
+	x, y := 0.0, 0.0
+	tiles := 0
+	longLine := false
+	seen := map[*logic.TileType]bool{}
+	cross := false
+	for _, line := range lines {
+		longLine = longLine || line.Length() > 3
+		for _, tile := range line.Tiles {
+			if seen[tile] {
+				cross = true
+				continue
+			}
+			seen[tile] = true
+			px, py := g.pointForColumn(tile.Column, tile.Row)
+			x += px
+			y += py
+			tiles++
+		}
+	}
+	if tiles == 0 {
+		return
+	}
+	x /= float64(tiles)
+	y /= float64(tiles)
+	popupText := fmt.Sprintf("+%d", n.LastScoreGain)
+	if n.Streak >= 2 {
+		popupText += fmt.Sprintf(" COMBO x%.1f", logic.StreakMultiplier(n.Streak))
+	}
+	g.scorePopups = append(g.scorePopups, &scorePopup{text: popupText, x: x, y: y})
+	if longLine {
+		g.scorePopups = append(g.scorePopups, &scorePopup{text: "LONG LINE", x: x, y: y - 18})
+	}
+	if cross {
+		g.scorePopups = append(g.scorePopups, &scorePopup{text: "CROSS", x: x, y: y - 32})
+	}
 }
 
 func (g *Game) drawTimer(screen *ebiten.Image) {
 	if g.tickLength <= 0 {
 		return
 	}
-	p := 1.0 - (g.timeLeft / g.tickLength)
-	if p < 0 {
-		p = 0
-	}
-	if p > 1 {
-		p = 1
-	}
+	remaining := min(1, max(0, g.timeLeft/g.tickLength))
+	p := 1 - remaining
 
 	vector.StrokeCircle(screen, g.timerPosX, g.timerPosY, g.timerRadius, 6, color.NRGBA{255, 255, 255, 60}, true)
-
 	if p == 0 {
 		return
 	}
 
+	arcColor := color.NRGBA{255, 255, 255, 220}
+	if remaining <= 0.25 {
+		arcColor = color.NRGBA{255, 190, 60, 240}
+	}
 	start := -math.Pi / 2
 	end := start + 2*math.Pi*p
-	drawArcStroke(screen, g.timerPosX, g.timerPosY, g.timerRadius, float32(6), start, end, color.NRGBA{255, 255, 255, 220})
+	drawArcStroke(screen, g.timerPosX, g.timerPosY, g.timerRadius, float32(6), start, end, arcColor)
 }
 
 func drawArcStroke(dst *ebiten.Image, cx, cy, r, width float32, start, end float64, col color.Color) {
