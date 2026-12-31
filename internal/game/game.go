@@ -18,7 +18,6 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
-	"golang.org/x/image/font/basicfont"
 )
 
 const (
@@ -29,7 +28,7 @@ const (
 	keyRepeatDelay    = 12 // ticks before key auto-repeat begins (~0.2 s)
 	keyRepeatInterval = 2  // ticks between auto-repeats
 
-	hudLineH = 16
+	hudLineH = 22
 
 	goTitleY    = 216
 	goScoreY    = 246
@@ -49,6 +48,7 @@ type gameState int
 const (
 	stateSplash gameState = iota
 	stateMenu
+	stateScores
 	stateOptions
 	stateControls
 	statePlaying
@@ -143,9 +143,12 @@ type Game struct {
 
 	lb *leaderboard.Leaderboard
 
-	tileOp     *ebiten.DrawImageOptions
-	textOp     *text.DrawOptions
-	textWidths map[string]float64
+	tileOp      *ebiten.DrawImageOptions
+	textOp      *text.DrawOptions
+	regularFont text.Face
+	boldFont    text.Face
+	titleFont   text.Face
+	tileFont    text.Face
 
 	hudScoreVal    int
 	hudScoreStr    string
@@ -154,6 +157,7 @@ type Game struct {
 	hudProgressStr string
 	hudStreakVal   int
 	hudComboStr    string
+	hudBestStr     string
 	hudLB          []string
 	lbDirty        bool
 
@@ -164,8 +168,15 @@ type Game struct {
 	lastName   string
 
 	panelScore *ebiten.Image
-	panelLB    *ebiten.Image
 	panelGO    *ebiten.Image
+}
+
+var fontWeightTag = text.MustParseTag("wght")
+
+func newFontFace(source *text.GoTextFaceSource, size float64, weight float32) text.Face {
+	face := &text.GoTextFace{Source: source, Size: size}
+	face.SetVariation(fontWeightTag, weight)
+	return face
 }
 
 func New() (*Game, error) {
@@ -173,17 +184,24 @@ func New() (*Game, error) {
 	if err != nil {
 		return nil, err
 	}
+	fontSource, err := assets.LoadFont()
+	if err != nil {
+		return nil, err
+	}
 	g := &Game{
-		atlas:    atlas,
-		tileSize: 30,
-		scale:    0.5, // assets are @2x ~60px
-		windowW:  480,
-		windowH:  640,
+		atlas:       atlas,
+		tileSize:    30,
+		scale:       0.5, // assets are @2x ~60px
+		windowW:     480,
+		windowH:     640,
+		regularFont: newFontFace(fontSource, 16, 400),
+		boldFont:    newFontFace(fontSource, 16, 600),
+		titleFont:   newFontFace(fontSource, 32, 600),
+		tileFont:    newFontFace(fontSource, 11, 600),
 	}
 
 	g.anims = map[int]*Anim{}
 	g.lastVis = map[int][2]float64{}
-	g.textWidths = map[string]float64{}
 
 	s, err := sfx.LoadSFX()
 	if err != nil {
@@ -198,6 +216,7 @@ func New() (*Game, error) {
 	g.bindings = loadKeyBindings(opts.KeyBindings)
 	g.showTileSymbols = opts.TileLabels
 	g.sfx.SetVolumePercent(opts.SoundVolume)
+	ebiten.SetFullscreen(opts.Fullscreen)
 
 	if lb, err := leaderboard.LoadLeaderboard(); err != nil {
 		log.Printf("leaderboard: %v; starting with empty scores", err)
@@ -213,10 +232,8 @@ func New() (*Game, error) {
 	g.hudLevelVal = -1
 	g.hudStreakVal = -1
 
-	g.panelScore = ebiten.NewImage(170, 78)
+	g.panelScore = ebiten.NewImage(190, 122)
 	g.panelScore.Fill(color.NRGBA{0x00, 0x00, 0x00, 0x80})
-	g.panelLB = ebiten.NewImage(85, 22+5*hudLineH) // 8+85 < field left edge (x=100)
-	g.panelLB.Fill(color.NRGBA{0x00, 0x00, 0x00, 0x80})
 
 	g.panelGO = ebiten.NewImage(g.windowW, g.windowH)
 	g.panelGO.Fill(color.NRGBA{0x00, 0x00, 0x00, 0xB0})
@@ -253,6 +270,9 @@ func (g *Game) Update() error {
 		return nil
 	case stateMenu:
 		return g.updateMainMenu()
+	case stateScores:
+		g.updateScores()
+		return nil
 	case stateOptions:
 		return g.updateOptions()
 	case stateControls:
@@ -360,9 +380,18 @@ func (g *Game) adjustVolume(delta float64) {
 }
 
 func (g *Game) handleDisplayInput() {
+	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
+		g.toggleFullscreen()
+	}
 	if g.state != stateNameEntry && inpututil.IsKeyJustPressed(ebiten.KeyV) {
 		g.toggleTileLabels()
 	}
+}
+
+func (g *Game) toggleFullscreen() {
+	ebiten.SetFullscreen(!ebiten.IsFullscreen())
+	g.options.Fullscreen = ebiten.IsFullscreen()
+	g.saveOptions()
 }
 
 func (g *Game) toggleTileLabels() {
@@ -432,8 +461,28 @@ func (g *Game) tickLogic() {
 
 func (g *Game) Draw(screen *ebiten.Image) {
 	if g.state == stateSplash {
+		screen.Fill(menuBackgroundColor)
 		g.drawSplash(screen)
 		return
+	}
+	switch g.state {
+	case stateMenu, stateScores, stateOptions, stateControls:
+		g.drawMenuBackground(screen)
+		switch g.state {
+		case stateMenu:
+			g.drawMainMenu(screen)
+		case stateScores:
+			g.drawScores(screen)
+		case stateOptions:
+			g.drawOptions(screen)
+		case stateControls:
+			g.drawControls(screen)
+		default:
+			// All clean menu states are handled above.
+		}
+		return
+	default:
+		// Playing, pause, and game over use the game board.
 	}
 	g.drawField(screen)
 	g.drawSettled(screen)
@@ -443,12 +492,6 @@ func (g *Game) Draw(screen *ebiten.Image) {
 	g.drawScorePopups(screen)
 	g.drawHUD(screen)
 	switch g.state {
-	case stateMenu:
-		g.drawMainMenu(screen)
-	case stateOptions:
-		g.drawOptions(screen)
-	case stateControls:
-		g.drawControls(screen)
 	case statePaused:
 		g.drawPauseMenu(screen)
 	case stateNameEntry, stateGameOver:
@@ -574,35 +617,32 @@ func (g *Game) drawHUD(screen *ebiten.Image) {
 		g.hudStreakVal = g.nl.Streak
 		g.hudComboStr = fmt.Sprintf("Combo: x%.1f", logic.StreakMultiplier(g.nl.Streak))
 	}
-	g.drawText(screen, 16, 28, g.hudScoreStr, color.White)
-	g.drawText(screen, 16, 44, g.hudLevelStr, color.White)
-	g.drawText(screen, 16, 60, g.hudProgressStr, color.White)
-	if g.nl.Streak >= 2 {
-		g.drawText(screen, 16, 76, g.hudComboStr, color.NRGBA{255, 220, 100, 255})
-	}
-	if g.spawnZoneCrowded() {
-		g.drawCenteredText(screen, 150, "CENTER ZONE IS CROWDED", color.NRGBA{255, 190, 60, 255})
-	}
-
-	if g.lb != nil && len(g.lb.Scores) > 0 {
-		if g.lbDirty {
-			g.lbDirty = false
+	if g.lbDirty {
+		g.lbDirty = false
+		g.hudBestStr = ""
+		g.hudLB = g.hudLB[:0]
+		if g.lb != nil && len(g.lb.Scores) > 0 {
+			g.hudBestStr = fmt.Sprintf("Best: %d", g.lb.Scores[0].Score)
 			mx := min(5, len(g.lb.Scores))
-			g.hudLB = g.hudLB[:0]
 			for i := range mx {
 				g.hudLB = append(g.hudLB, fmt.Sprintf("%-6s %4d", g.lb.Scores[i].Name, g.lb.Scores[i].Score))
 			}
 		}
+	}
 
-		op := g.tileOp
-		op.GeoM.Reset()
-		op.GeoM.Translate(8, 90)
-		screen.DrawImage(g.panelLB, op)
-
-		g.drawText(screen, 16, 106, "Best:", color.White)
-		for i := 0; i < len(g.hudLB); i++ {
-			g.drawText(screen, 16, 106+hudLineH*(i+1), g.hudLB[i], color.White)
-		}
+	g.drawText(screen, 16, 30, g.hudScoreStr, color.White)
+	g.drawText(screen, 16, 50, g.hudLevelStr, color.White)
+	g.drawText(screen, 16, 70, g.hudProgressStr, color.White)
+	nextY := 92
+	if g.hudBestStr != "" {
+		g.drawText(screen, 16, nextY, g.hudBestStr, color.White)
+		nextY += 22
+	}
+	if g.nl.Streak >= 2 {
+		g.drawText(screen, 16, nextY, g.hudComboStr, color.NRGBA{255, 220, 100, 255})
+	}
+	if g.spawnZoneCrowded() {
+		g.drawCenteredText(screen, 150, "CENTER ZONE IS CROWDED", color.NRGBA{255, 190, 60, 255})
 	}
 }
 
@@ -614,24 +654,35 @@ func levelProgress(score, round, threshold int) (current, needed int) {
 	return min(current, threshold), threshold
 }
 
-var hudFace = text.NewGoXFace(basicfont.Face7x13)
-
 func (g *Game) drawText(dst *ebiten.Image, x float64, y int, str string, clr color.Color) {
+	g.drawTextFace(dst, g.regularFont, x, y, str, clr)
+}
+
+func (g *Game) drawRightText(dst *ebiten.Image, x float64, y int, str string, clr color.Color) {
+	w, _ := text.Measure(str, g.regularFont, 0)
+	g.drawText(dst, x-w, y, str, clr)
+}
+
+func (g *Game) drawTextFace(dst *ebiten.Image, face text.Face, x float64, y int, str string, clr color.Color) {
 	op := g.textOp
 	op.GeoM.Reset()
-	op.GeoM.Translate(x, float64(y)-hudFace.Metrics().HAscent)
+	op.GeoM.Translate(x, float64(y)-face.Metrics().HAscent)
 	op.ColorScale.Reset()
 	op.ColorScale.ScaleWithColor(clr)
-	text.Draw(dst, str, hudFace, op)
+	text.Draw(dst, str, face, op)
 }
 
 func (g *Game) drawCenteredText(dst *ebiten.Image, y int, str string, clr color.Color) {
-	w, ok := g.textWidths[str]
-	if !ok {
-		w, _ = text.Measure(str, hudFace, 0)
-		g.textWidths[str] = w
-	}
-	g.drawText(dst, (float64(g.windowW)-w)/2, y, str, clr)
+	g.drawCenteredTextFace(dst, g.regularFont, y, str, clr)
+}
+
+func (g *Game) drawCenteredTextFace(dst *ebiten.Image, face text.Face, y int, str string, clr color.Color) {
+	w, _ := text.Measure(str, face, 0)
+	g.drawTextFace(dst, face, (float64(g.windowW)-w)/2, y, str, clr)
+}
+
+func (g *Game) drawTitle(dst *ebiten.Image, y int, str string, clr color.Color) {
+	g.drawCenteredTextFace(dst, g.titleFont, y, str, clr)
 }
 
 func (g *Game) drawGameOver(screen *ebiten.Image) {
@@ -643,7 +694,7 @@ func (g *Game) drawGameOver(screen *ebiten.Image) {
 	yellow := color.NRGBA{255, 0xD0, 0x20, 255}
 	grey := color.NRGBA{0xAA, 0xAA, 0xAA, 255}
 
-	g.drawCenteredText(screen, goTitleY, "GAME OVER", red)
+	g.drawTitle(screen, goTitleY, "GAME OVER", red)
 	g.drawCenteredText(screen, goScoreY, g.goScoreStr, color.White)
 	if g.state == stateNameEntry {
 		cursor := " "
@@ -705,7 +756,7 @@ func (g *Game) drawGameTileAt(dst *ebiten.Image, px, py float64, tile int, scale
 	if tile == 5 || tile == 6 {
 		clr = color.NRGBA{30, 30, 30, 230}
 	}
-	g.drawText(dst, px+11, int(py+20), tileSymbols[tile], clr)
+	g.drawTextFace(dst, g.tileFont, px+11, int(py+20), tileSymbols[tile], clr)
 }
 
 func (g *Game) pointForColumn(column, row int) (x, y float64) {

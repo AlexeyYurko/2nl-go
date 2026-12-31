@@ -14,6 +14,7 @@ const defaultSoundVolume = 100
 type Options struct {
 	SoundVolume int               `json:"sound_volume"`
 	TileLabels  bool              `json:"tile_labels"`
+	Fullscreen  bool              `json:"fullscreen"`
 	KeyBindings map[string]string `json:"key_bindings,omitempty"`
 	path        string
 }
@@ -21,6 +22,7 @@ type Options struct {
 type diskOptions struct {
 	SoundVolume *int              `json:"sound_volume"`
 	TileLabels  *bool             `json:"tile_labels"`
+	Fullscreen  *bool             `json:"fullscreen"`
 	KeyBindings map[string]string `json:"key_bindings"`
 }
 
@@ -58,6 +60,9 @@ func loadFile(path string) (*Options, error) {
 	}
 	if stored.TileLabels != nil {
 		opts.TileLabels = *stored.TileLabels
+	}
+	if stored.Fullscreen != nil {
+		opts.Fullscreen = *stored.Fullscreen
 	}
 	opts.KeyBindings = stored.KeyBindings
 	return opts, nil

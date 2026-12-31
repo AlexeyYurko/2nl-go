@@ -102,7 +102,7 @@ func (s *SFX) Update() {
 			s.active[j] = p
 			j++
 		} else {
-			_ = p.Close()
+			p.PauseAndStopReading()
 		}
 	}
 	s.active = s.active[:j]
@@ -112,7 +112,7 @@ func (s *SFX) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, p := range s.active {
-		_ = p.Close()
+		p.PauseAndStopReading()
 	}
 	s.active = nil
 }

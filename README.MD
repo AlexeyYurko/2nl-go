@@ -29,13 +29,15 @@ go build -o 2nl ./cmd/2nl
 | `N` | New game (also restarts after game over) |
 | `-` / `+` | Adjust sound volume |
 | `V` | Toggle tile labels (off by default) |
+| `F11` | Toggle fullscreen |
 | `Enter` / `Space` | Confirm a menu item or restart after game over |
 | Type + `Enter` | Enter your name after game over (top-10 scores only) |
 
 ## Menus and settings
 
-- A short splash screen leads to the main menu: **Start**, **Options**, and **Exit**. Press `Enter`, `Space`, or `Esc` to skip it
-- Options include sound volume, tile labels, and keyboard controls; changes apply immediately and are saved in `settings.json` in the user config directory
+- A short splash screen leads to the main menu: **Start**, **Scores**, **Options**, and **Exit**. Press `Enter`, `Space`, or `Esc` to skip it
+- **Scores** shows the full local top 10; the in-game HUD keeps only a compact best-score line
+- Options include sound volume, tile labels, fullscreen display, and keyboard controls; changes apply immediately and are saved in `settings.json` in the user config directory
 - **Options → Controls** rebinds gameplay keys, rejects conflicts and reserved shortcuts, and can restore the defaults below
 - The pause menu offers **Resume**, **Options**, and **Main menu**
 
@@ -56,7 +58,7 @@ go build -o 2nl ./cmd/2nl
 cmd/2nl/            entry point
 internal/logic/     pure game rules (shapes, matching, scoring) - no engine deps
 internal/game/      Ebitengine rendering, input, animation
-internal/assets/    embedded tile images
+internal/assets/    embedded tile images and Inter font (SIL OFL)
 internal/sfx/       embedded sound effects
 internal/leaderboard/  local high scores (JSON, user config dir)
 internal/settings/  persistent sound and display options

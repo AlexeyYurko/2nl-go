@@ -9,10 +9,23 @@ import (
 	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/text/v2"
 )
 
-//go:embed images/*.png
+//go:embed images/*.png fonts/*.ttf
 var assetsFS embed.FS
+
+func LoadFont() (*text.GoTextFaceSource, error) {
+	data, err := assetsFS.ReadFile("fonts/Inter-Variable.ttf")
+	if err != nil {
+		return nil, fmt.Errorf("load font: %w", err)
+	}
+	source, err := text.NewGoTextFaceSource(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("decode font: %w", err)
+	}
+	return source, nil
+}
 
 type Atlas struct {
 	img map[string]*ebiten.Image
