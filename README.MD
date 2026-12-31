@@ -26,15 +26,19 @@ go build -o 2nl ./cmd/2nl
 | `C` | Shift tile colors within the shape |
 | `P` | Pause |
 | `N` | New game (also restarts after game over) |
-| `Enter` / `Space` | Restart after game over |
+| `-` / `+` | Adjust sound volume |
+| `Enter` / `Space` | Start or restart after game over |
 | Type + `Enter` | Enter your name after game over (top-10 scores only) |
 
 ## Gameplay
 
-- A shape appears in the spawn zone in the centre of the board. Move, rotate, and settle it before the timer runs out
+- A shape appears in the spawn zone in the centre of the board. Move, rotate, and settle it before the timer runs out; timeout settles the shape instead of ending the game
 - Every settled tile stays on the board. Match 3+ tiles of the same color in a horizontal, vertical, or diagonal line to clear them
-- Clearing lines scores `50 × level` points per line. Reaching the level threshold advances the level
-- Each level speeds up the timer (down to 0.3 s per shape) and unlocks more shape types - 4 at level 1, up to 11
+- Two upcoming shapes are shown below the board so you can plan ahead
+- A line scores `50 × level × (line length - 2)` points before the combo multiplier
+- Clearing lines on consecutive placements builds a combo: ×1, ×1.5, ×2, ×2.5, then ×3. A placement without a match resets it
+- The timer starts at 20 seconds per shape, speeds up gradually, and never drops below 6 seconds
+- Levels unlock more colors (4 initially, 5 at level 5, 6 at level 9) and shape types (4 initially, 7 at level 3, 11 at level 6)
 - When a new shape can't fit in the spawn zone, the game is over. Your top scores are saved locally
 
 ## Project layout
@@ -58,4 +62,4 @@ Wishlist, not in order of priority:
 - [x] Player name input after losing
 - [ ] Music
 - [x] Local scoreboard (working one)
-- [ ] Gradation of complexity (shapes/colors) - linear or in waves
+- [x] Gradation of complexity (shapes/colors) - linear or in waves
