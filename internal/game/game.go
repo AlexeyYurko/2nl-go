@@ -124,7 +124,8 @@ type Game struct {
 	timerPosX   float32
 	timerPosY   float32
 
-	sfx *sfx.SFX
+	sfx             *sfx.SFX
+	showTileSymbols bool
 
 	lb *leaderboard.Leaderboard
 
@@ -223,6 +224,7 @@ func (g *Game) WindowH() int { return g.windowH }
 
 func (g *Game) Update() error {
 	g.handleVolumeInput()
+	g.handleDisplayInput()
 	switch g.state {
 	case stateIntro:
 		if inpututil.IsKeyJustPressed(ebiten.KeyEnter) || inpututil.IsKeyJustPressed(ebiten.KeySpace) {
@@ -322,6 +324,12 @@ func (g *Game) handleVolumeInput() {
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyEqual) {
 		g.sfx.AdjustVolume(0.1)
+	}
+}
+
+func (g *Game) handleDisplayInput() {
+	if g.state != stateNameEntry && inpututil.IsKeyJustPressed(ebiten.KeyV) {
+		g.showTileSymbols = !g.showTileSymbols
 	}
 }
 
@@ -628,8 +636,13 @@ func (g *Game) drawPause(screen *ebiten.Image) {
 	g.drawCenteredText(screen, 220, "PAUSED", color.NRGBA{255, 220, 100, 255})
 	g.drawCenteredText(screen, 270, "Arrows move | R rotates", color.White)
 	g.drawCenteredText(screen, 292, "C shifts colors | Space settles", color.White)
+	labelState := "Off"
+	if g.showTileSymbols {
+		labelState = "On"
+	}
 	g.drawCenteredText(screen, 326, fmt.Sprintf("Sound: %d%% (-/+)", g.sfx.VolumePercent()), color.White)
-	g.drawCenteredText(screen, 380, "P to resume | N for a new game", color.NRGBA{200, 200, 200, 255})
+	g.drawCenteredText(screen, 348, fmt.Sprintf("Tile labels: %s (V)", labelState), color.White)
+	g.drawCenteredText(screen, 390, "P to resume | N for a new game", color.NRGBA{200, 200, 200, 255})
 }
 
 func keyRepeat(key ebiten.Key) bool {
@@ -663,7 +676,7 @@ var tileSymbols = [...]string{"", "B", "G", "P", "R", "W", "Y"}
 
 func (g *Game) drawGameTileAt(dst *ebiten.Image, px, py float64, tile int, scale float64) {
 	g.drawTileAt(dst, px, py, assets.ImageName(tile), scale)
-	if tile <= 0 || tile >= len(tileSymbols) {
+	if !g.showTileSymbols || tile <= 0 || tile >= len(tileSymbols) {
 		return
 	}
 	clr := color.NRGBA{255, 255, 255, 230}

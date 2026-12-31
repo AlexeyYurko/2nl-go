@@ -27,6 +27,7 @@ go build -o 2nl ./cmd/2nl
 | `P` | Pause |
 | `N` | New game (also restarts after game over) |
 | `-` / `+` | Adjust sound volume |
+| `V` | Toggle tile labels (off by default) |
 | `Enter` / `Space` | Start or restart after game over |
 | Type + `Enter` | Enter your name after game over (top-10 scores only) |
 
