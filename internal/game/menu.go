@@ -56,6 +56,12 @@ func (g *Game) updateSplash() {
 }
 
 func (g *Game) updateMainMenu() error {
+	if demoInputPressed() {
+		g.resetMenuIdle()
+	} else if g.updateMenuIdle() {
+		g.startDemo()
+		return nil
+	}
 	g.menuSelection = wrapSelection(g.menuSelection, 4, menuNavigationDelta())
 	if !menuActivated() {
 		return nil

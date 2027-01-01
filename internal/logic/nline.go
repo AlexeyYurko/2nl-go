@@ -305,7 +305,7 @@ func (n *NLine) scoreForLines(lines []*Line) {
 	n.Streak++
 	base := 0
 	for _, line := range lines {
-		base += n.cfg.PointsPerLine * n.Round * (line.Length() - 2)
+		base += n.cfg.PointsPerLine * n.Round * (line.Length() - MinLineLength + 1)
 	}
 	n.LastScoreGain = int(float64(base) * StreakMultiplier(n.Streak))
 	n.Score += n.LastScoreGain
@@ -356,7 +356,7 @@ func (n *NLine) removeMatches() []*Line {
 	return all
 }
 
-// detectRuns collects maximal runs of 3+ same-tile blocks in direction
+// detectRuns collects maximal runs with at least MinLineLength same-tile blocks in direction
 // (dc, dr). Each run is reported exactly once, starting from its first tile
 // (the one with no same-tile predecessor), so overlapping sub-lines of a
 // long run are not double-counted.
@@ -371,14 +371,13 @@ func (n *NLine) detectRuns(dc, dr int, kind LineType) []*Line {
 			if n.sameTile(c-dc, r-dr, t.Tile) {
 				continue // mid-run, already reported
 			}
-			if !n.sameTile(c+dc, r+dr, t.Tile) || !n.sameTile(c+2*dc, r+2*dr, t.Tile) {
-				continue
-			}
 			ln := NewLine(kind)
 			for cc, rr := c, r; n.sameTile(cc, rr, t.Tile); cc, rr = cc+dc, rr+dr {
 				ln.Add(n.BlockArray[cc][rr])
 			}
-			res = append(res, ln)
+			if ln.Length() >= MinLineLength {
+				res = append(res, ln)
+			}
 		}
 	}
 	return res

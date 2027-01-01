@@ -36,6 +36,7 @@ go build -o 2nl ./cmd/2nl
 ## Menus and settings
 
 - A short splash screen leads to the main menu: **Start**, **Scores**, **Options**, and **Exit**. Press `Enter`, `Space`, or `Esc` to skip it
+- After 15 seconds without keyboard input on the main menu, an automated demo starts; any key returns to the menu, and demo scores are not saved
 - **Scores** shows the full local top 10; the in-game HUD keeps only a compact best-score line
 - Options include sound volume, tile labels, fullscreen display, and keyboard controls; changes apply immediately and are saved in `settings.json` in the user config directory
 - **Options → Controls** rebinds gameplay keys, rejects conflicts and reserved shortcuts, and can restore the defaults below
