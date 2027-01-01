@@ -5,6 +5,9 @@ import (
 	"time"
 )
 
+// MinLineLength is the number of matching tiles required to clear a line.
+const MinLineLength = 3
+
 const (
 	minSecondsPerShape = 6.0
 	lateRoundSpeedStep = 0.25

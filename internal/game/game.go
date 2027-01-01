@@ -118,12 +118,17 @@ type Game struct {
 	tickLength float64 // seconds per shape
 
 	splashTime         float64
+	menuIdleTicks      int
 	menuSelection      int
 	optionsSelection   int
 	optionsReturnState gameState
 	controlsSelection  int
 	rebinding          bool
 	controlsMessage    string
+
+	demoMode        bool
+	demoPlan        *demoPlan
+	demoActionTimer float64
 
 	anims          map[int]*Anim
 	lastVis        map[int][2]float64
@@ -262,6 +267,11 @@ func (g *Game) WindowW() int { return g.windowW }
 func (g *Game) WindowH() int { return g.windowH }
 
 func (g *Game) Update() error {
+	g.resetMenuIdleOutsideMenu()
+	if g.demoMode && g.state == statePlaying && demoInputPressed() {
+		g.stopDemo()
+		return nil
+	}
 	g.handleVolumeInput()
 	g.handleDisplayInput()
 	switch g.state {
@@ -283,20 +293,16 @@ func (g *Game) Update() error {
 		g.handleNameEntry()
 		return nil
 	case stateGameOver:
-		if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
-			g.state = stateMenu
-			g.menuSelection = 0
-			return nil
-		}
-		if inpututil.IsKeyJustPressed(ebiten.KeyN) ||
-			inpututil.IsKeyJustPressed(ebiten.KeyEnter) ||
-			inpututil.IsKeyJustPressed(ebiten.KeySpace) {
-			g.startNewGame()
-		}
+		g.updateGameOver()
+		return nil
+	case statePlaying:
+		return g.updatePlaying()
+	default:
 		return nil
 	}
+}
 
-	// statePlaying
+func (g *Game) updatePlaying() error {
 	if inpututil.IsKeyJustPressed(g.bindings.key(controlPause)) {
 		g.menuSelection = 0
 		g.state = statePaused
@@ -307,11 +313,28 @@ func (g *Game) Update() error {
 		return nil
 	}
 
-	g.handleInput()
+	if g.demoMode {
+		g.updateDemo()
+	} else {
+		g.handleInput()
+	}
 	g.updateAnims(updateStep)
 	g.tickLogic()
 	g.sfx.Update()
 	return nil
+}
+
+func (g *Game) updateGameOver() {
+	if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+		g.state = stateMenu
+		g.menuSelection = 0
+		return
+	}
+	if inpututil.IsKeyJustPressed(ebiten.KeyN) ||
+		inpututil.IsKeyJustPressed(ebiten.KeyEnter) ||
+		inpututil.IsKeyJustPressed(ebiten.KeySpace) {
+		g.startNewGame()
+	}
 }
 
 func (g *Game) handleNameEntry() {
@@ -599,6 +622,10 @@ func (g *Game) drawScorePopups(screen *ebiten.Image) {
 
 func (g *Game) drawHUD(screen *ebiten.Image) {
 	g.drawTimer(screen)
+	if g.demoMode {
+		g.drawCenteredText(screen, 30, "DEMO", color.NRGBA{255, 220, 100, 255})
+		g.drawCenteredText(screen, 50, "Press any key for menu", color.NRGBA{190, 190, 190, 255})
+	}
 
 	op := g.tileOp
 	op.GeoM.Reset()
@@ -770,12 +797,19 @@ func (g *Game) pointForColumn(column, row int) (x, y float64) {
 // startNewGame resets speed/timers and begins a fresh game; nl.BeginGame
 // fires GameDidBegin → NextShape, which arms timeLeft.
 func (g *Game) startNewGame() {
+	g.startGame(false)
+}
+
+func (g *Game) startGame(demo bool) {
 	g.tickLength = logic.LevelSpecForRound(1).SecondsPerShape
 	g.settleTimer = 0
 	g.nextShapeTimer = 0
 	g.anims = map[int]*Anim{}
 	g.ghosts = nil
 	g.scorePopups = nil
+	g.demoMode = demo
+	g.demoPlan = nil
+	g.demoActionTimer = 0
 	g.state = statePlaying
 	g.nl.BeginGame()
 }
@@ -811,6 +845,10 @@ func (g *Game) GameShapeDidLand(_ *logic.NLine) {
 }
 
 func (g *Game) GameDidEnd(n *logic.NLine) {
+	if g.demoMode {
+		g.stopDemo()
+		return
+	}
 	g.sfx.Play("gameover.mp3", 1.0)
 	g.lastScore = n.Score
 	g.lastRank = -1
