@@ -2,12 +2,12 @@ package assets
 
 import "testing"
 
-func TestLoadFont(t *testing.T) {
-	source, err := LoadFont()
+func TestLoadFonts(t *testing.T) {
+	fonts, err := LoadFonts()
 	if err != nil {
-		t.Fatalf("LoadFont: %v", err)
+		t.Fatalf("LoadFonts: %v", err)
 	}
-	if source == nil {
-		t.Fatal("LoadFont returned a nil source")
+	if fonts.Regular == nil || fonts.Bold == nil {
+		t.Fatal("LoadFonts returned a nil regular or bold source")
 	}
 }

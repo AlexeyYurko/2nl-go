@@ -59,7 +59,7 @@ go build -o 2nl ./cmd/2nl
 cmd/2nl/            entry point
 internal/logic/     pure game rules (shapes, matching, scoring) - no engine deps
 internal/game/      Ebitengine rendering, input, animation
-internal/assets/    embedded tile images and Inter font (SIL OFL)
+internal/assets/    embedded tile images and M PLUS Rounded 1c fonts (SIL OFL)
 internal/sfx/       embedded sound effects
 internal/leaderboard/  local high scores (JSON, user config dir)
 internal/settings/  persistent sound and display options
