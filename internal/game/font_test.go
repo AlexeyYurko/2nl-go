@@ -8,18 +8,18 @@ import (
 )
 
 func TestFontFacesMeasureText(t *testing.T) {
-	source, err := assets.LoadFont()
+	fonts, err := assets.LoadFonts()
 	if err != nil {
-		t.Fatalf("LoadFont: %v", err)
+		t.Fatalf("LoadFonts: %v", err)
 	}
 	faces := []text.Face{
-		newFontFace(source, 16, 400),
-		newFontFace(source, 16, 600),
-		newFontFace(source, 32, 600),
-		newFontFace(source, 11, 600),
+		newFontFace(fonts.Regular, 16),
+		newFontFace(fonts.Bold, 16),
+		newFontFace(fonts.Bold, 32),
+		newFontFace(fonts.Bold, 11),
 	}
 	for i, face := range faces {
-		width, _ := text.Measure("2NLINE", face, 0)
+		width, _ := text.Measure("2NLINE Привет", face, 0)
 		if width <= 0 {
 			t.Errorf("face %d measured text width %v, want positive", i, width)
 		}

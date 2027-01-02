@@ -15,14 +15,31 @@ import (
 //go:embed images/*.png fonts/*.ttf
 var assetsFS embed.FS
 
-func LoadFont() (*text.GoTextFaceSource, error) {
-	data, err := assetsFS.ReadFile("fonts/Inter-Variable.ttf")
+type Fonts struct {
+	Regular *text.GoTextFaceSource
+	Bold    *text.GoTextFaceSource
+}
+
+func LoadFonts() (*Fonts, error) {
+	regular, err := loadFontFile("MPLUSRounded1c-Regular.ttf")
 	if err != nil {
-		return nil, fmt.Errorf("load font: %w", err)
+		return nil, err
+	}
+	bold, err := loadFontFile("MPLUSRounded1c-Bold.ttf")
+	if err != nil {
+		return nil, err
+	}
+	return &Fonts{Regular: regular, Bold: bold}, nil
+}
+
+func loadFontFile(name string) (*text.GoTextFaceSource, error) {
+	data, err := assetsFS.ReadFile("fonts/" + name)
+	if err != nil {
+		return nil, fmt.Errorf("load font %s: %w", name, err)
 	}
 	source, err := text.NewGoTextFaceSource(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("decode font: %w", err)
+		return nil, fmt.Errorf("decode font %s: %w", name, err)
 	}
 	return source, nil
 }

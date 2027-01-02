@@ -176,12 +176,8 @@ type Game struct {
 	panelGO    *ebiten.Image
 }
 
-var fontWeightTag = text.MustParseTag("wght")
-
-func newFontFace(source *text.GoTextFaceSource, size float64, weight float32) text.Face {
-	face := &text.GoTextFace{Source: source, Size: size}
-	face.SetVariation(fontWeightTag, weight)
-	return face
+func newFontFace(source *text.GoTextFaceSource, size float64) text.Face {
+	return &text.GoTextFace{Source: source, Size: size}
 }
 
 func New() (*Game, error) {
@@ -189,7 +185,7 @@ func New() (*Game, error) {
 	if err != nil {
 		return nil, err
 	}
-	fontSource, err := assets.LoadFont()
+	fonts, err := assets.LoadFonts()
 	if err != nil {
 		return nil, err
 	}
@@ -199,10 +195,10 @@ func New() (*Game, error) {
 		scale:       0.5, // assets are @2x ~60px
 		windowW:     480,
 		windowH:     640,
-		regularFont: newFontFace(fontSource, 16, 400),
-		boldFont:    newFontFace(fontSource, 16, 600),
-		titleFont:   newFontFace(fontSource, 32, 600),
-		tileFont:    newFontFace(fontSource, 11, 600),
+		regularFont: newFontFace(fonts.Regular, 16),
+		boldFont:    newFontFace(fonts.Bold, 16),
+		titleFont:   newFontFace(fonts.Bold, 32),
+		tileFont:    newFontFace(fonts.Bold, 11),
 	}
 
 	g.anims = map[int]*Anim{}
@@ -482,6 +478,12 @@ func (g *Game) tickLogic() {
 	}
 }
 
+func (g *Game) DrawFinalScreen(screen ebiten.FinalScreen, offscreen *ebiten.Image, geoM ebiten.GeoM) {
+	op := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear}
+	op.GeoM = geoM
+	screen.DrawImage(offscreen, op)
+}
+
 func (g *Game) Draw(screen *ebiten.Image) {
 	if g.state == stateSplash {
 		screen.Fill(menuBackgroundColor)
@@ -693,7 +695,7 @@ func (g *Game) drawRightText(dst *ebiten.Image, x float64, y int, str string, cl
 func (g *Game) drawTextFace(dst *ebiten.Image, face text.Face, x float64, y int, str string, clr color.Color) {
 	op := g.textOp
 	op.GeoM.Reset()
-	op.GeoM.Translate(x, float64(y)-face.Metrics().HAscent)
+	op.GeoM.Translate(math.Round(x), math.Round(float64(y)-face.Metrics().HAscent))
 	op.ColorScale.Reset()
 	op.ColorScale.ScaleWithColor(clr)
 	text.Draw(dst, str, face, op)
